@@ -1,5 +1,7 @@
 # TaskCheck
 
+![TaskCheck marketing illustration](docs/marketing/project-cover.jpg)
+
 An offline, dependency-free evaluator for long-horizon AI-agent execution logs. TaskCheck checks whether recorded work follows an explicitly declared workflow, including dependencies, cross-agent handoffs, attempts, evidence, elapsed time and cost budgets.
 
 Unlike a single tool-call benchmark, it examines an entire recorded run. Unlike a runtime policy gateway, it never executes or intercepts agent actions. It complements both [AgentToolBench](https://github.com/Saldwais/AgentToolBench) and [AgentBoss](https://github.com/Saldwais/AgentBoss).
