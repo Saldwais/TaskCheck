@@ -1,0 +1,139 @@
+{
+  "plan": {
+    "run_id": "demo-run",
+    "max_cost_microusd": 100000,
+    "max_elapsed_ms": 60000,
+    "steps": [
+      {
+        "id": "draft",
+        "agent": "writer",
+        "depends_on": [],
+        "required": true,
+        "evidence_required": true,
+        "max_attempts": 2,
+        "max_duration_ms": 12000
+      },
+      {
+        "id": "review",
+        "agent": "reviewer",
+        "depends_on": [
+          "draft"
+        ],
+        "required": true,
+        "evidence_required": true,
+        "max_attempts": 2,
+        "max_duration_ms": 12000
+      },
+      {
+        "id": "publish-preview",
+        "agent": "reviewer",
+        "depends_on": [
+          "review"
+        ],
+        "required": true,
+        "evidence_required": true,
+        "max_attempts": 1,
+        "max_duration_ms": 12000
+      }
+    ]
+  },
+  "events": [
+    {
+      "id": "e1",
+      "run_id": "demo-run",
+      "time_ms": 0,
+      "type": "start",
+      "step": "draft",
+      "agent": "writer",
+      "attempt": "a1"
+    },
+    {
+      "id": "e2",
+      "run_id": "demo-run",
+      "time_ms": 500,
+      "type": "failure",
+      "step": "draft",
+      "agent": "writer",
+      "attempt": "a1",
+      "cost_microusd": 1000,
+      "reason": "synthetic timeout"
+    },
+    {
+      "id": "e3",
+      "run_id": "demo-run",
+      "time_ms": 700,
+      "type": "start",
+      "step": "draft",
+      "agent": "writer",
+      "attempt": "a2"
+    },
+    {
+      "id": "e4",
+      "run_id": "demo-run",
+      "time_ms": 1200,
+      "type": "success",
+      "step": "draft",
+      "agent": "writer",
+      "attempt": "a2",
+      "cost_microusd": 2000,
+      "evidence_refs": [
+        "demo:draft"
+      ]
+    },
+    {
+      "id": "e5",
+      "run_id": "demo-run",
+      "time_ms": 1250,
+      "type": "handoff",
+      "step": "draft",
+      "agent": "writer",
+      "target_step": "review",
+      "target_agent": "reviewer",
+      "reference": "demo:handoff"
+    },
+    {
+      "id": "e6",
+      "run_id": "demo-run",
+      "time_ms": 1300,
+      "type": "start",
+      "step": "review",
+      "agent": "reviewer",
+      "attempt": "a3"
+    },
+    {
+      "id": "e7",
+      "run_id": "demo-run",
+      "time_ms": 2000,
+      "type": "success",
+      "step": "review",
+      "agent": "reviewer",
+      "attempt": "a3",
+      "cost_microusd": 3000,
+      "evidence_refs": [
+        "demo:review"
+      ]
+    },
+    {
+      "id": "e8",
+      "run_id": "demo-run",
+      "time_ms": 2300,
+      "type": "start",
+      "step": "publish-preview",
+      "agent": "reviewer",
+      "attempt": "a4"
+    },
+    {
+      "id": "e9",
+      "run_id": "demo-run",
+      "time_ms": 2500,
+      "type": "success",
+      "step": "publish-preview",
+      "agent": "reviewer",
+      "attempt": "a4",
+      "cost_microusd": 1000,
+      "evidence_refs": [
+        "demo:preview"
+      ]
+    }
+  ]
+}
