@@ -2,6 +2,11 @@
 import argparse
 import json
 import sys
+import hashlib
+import os
+import re
+import stat
+from pathlib import Path
 
 
 class InputError(ValueError):
@@ -87,11 +92,61 @@ def plan_check(raw):
     return run, steps, nonnegative(plan.get("max_cost_microusd"), "plan.max_cost_microusd"), nonnegative(plan.get("max_elapsed_ms"), "plan.max_elapsed_ms")
 
 
-def evaluate(raw):
+class EvidenceVerifier:
+    """Verify explicitly addressed local blobs. No URLs, arbitrary paths or execution."""
+    def __init__(self, root):
+        self.root = Path(root)
+        if not self.root.is_dir():
+            raise InputError("Evidence directory does not exist")
+        self.checked = 0
+        self.valid = 0
+
+    def check(self, reference):
+        self.checked += 1
+        match = re.fullmatch(r"sha256:([0-9a-f]{64})", reference)
+        if not match:
+            return "Reference must be sha256:<64 lowercase hex digits>"
+        digest = match.group(1)
+        path = self.root / digest
+        # Reject symlinks, directories and special files; limit each blob to 64 MiB.
+        try:
+            before = path.lstat()
+            if not stat.S_ISREG(before.st_mode) or before.st_size > 64 * 1024**2:
+                return "Evidence is not a regular file of at most 64 MiB"
+            flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0) | getattr(os, "O_BINARY", 0)
+            fd = os.open(path, flags)
+            with os.fdopen(fd, "rb") as stream:
+                info = os.fstat(stream.fileno())
+                if not stat.S_ISREG(info.st_mode) or (info.st_dev, info.st_ino) != (before.st_dev, before.st_ino):
+                    return "Evidence changed during open"
+                h = hashlib.sha256()
+                count = 0
+                while True:
+                    block = stream.read(65536)
+                    if not block:
+                        break
+                    count += len(block)
+                    if count > 64 * 1024**2:
+                        return "Evidence exceeds 64 MiB"
+                    h.update(block)
+                after = os.fstat(stream.fileno())
+                if count != info.st_size or after.st_size != info.st_size or after.st_mtime_ns != info.st_mtime_ns:
+                    return "Evidence changed during read"
+        except OSError:
+            return "Evidence blob inaccessible or missing"
+        if h.hexdigest() != digest:
+            return "Evidence SHA-256 mismatch"
+        self.valid += 1
+        return None
+
+
+def evaluate(raw, evidence_dir=None):
     """Evaluate a declared DAG and a same-run ordered event log; not a runtime monitor."""
     bundle = obj(raw, "bundle")
     run_id, steps, max_cost, max_elapsed = plan_check(bundle.get("plan"))
     events = arr(bundle.get("events"), "events")
+    verifier = EvidenceVerifier(evidence_dir) if evidence_dir is not None else None
+    accepted_refs = {}
     findings = []
     attempts = {}
     open_by_step = {}
@@ -138,12 +193,15 @@ def evaluate(raw):
         if kind == "handoff":
             target = strval(e.get("target_step"), at + ".target_step")
             receiver = strval(e.get("target_agent"), at + ".target_agent")
-            strval(e.get("reference"), at + ".reference")
+            reference = strval(e.get("reference"), at + ".reference")
             if (sid not in successes or successes[sid]["agent"] != actor
                     or target not in steps or sid not in steps[target]["depends"]
                     or steps[target]["agent"] != receiver or actor == receiver
                     or target in open_by_step or target in successes):
                 add("INVALID_HANDOFF", eid, sid, "Requires completed predecessor, matching receiver, cross-agent edge and not-yet-started target")
+                invalid_events += 1
+            elif verifier is not None and (reference not in accepted_refs.get(sid, ()) or verifier.check(reference) is not None):
+                add("HANDOFF_EVIDENCE_INVALID", eid, sid, "Handoff must reference a verified artifact from the predecessor success")
                 invalid_events += 1
             else:
                 key = (sid, target, receiver)
@@ -219,8 +277,15 @@ def evaluate(raw):
             evidenced = bool(refs) or not s["evidence"]
             if not evidenced:
                 add("EVIDENCE_MISSING", eid, sid, "Success requires evidence references")
+            if verifier is not None:
+                for ref in refs:
+                    reason = verifier.check(ref)
+                    if reason:
+                        add("EVIDENCE_INVALID", eid, sid, reason)
+                        evidenced = False
             if a["valid"] and within_duration and evidenced and sid not in successes:
                 successes[sid] = dict(agent=actor, event=eid, completed_ms=timestamp, attempts=starts[sid])
+                accepted_refs[sid] = refs
             else:
                 add("UNVERIFIED_SUCCESS", eid, sid, "Completion could not satisfy the declared step contract")
                 invalid_events += 1
@@ -240,7 +305,7 @@ def evaluate(raw):
     done = sum(s["required"] for sid, s in steps.items() if sid in successes)
     blockers = sum(f["level"] == "blocker" for f in findings)
     warnings = len(findings) - blockers
-    return dict(
+    result = dict(
         run_id=run_id,
         status="INCOMPLETE_OR_INVALID" if blockers else "REVIEW_WARNINGS" if warnings else "LOG_CONSISTENT",
         required_steps=required, required_completed=done, completion_fraction=done / required,
@@ -251,6 +316,13 @@ def evaluate(raw):
         completed=successes, findings=findings,
         limitation="Evaluates supplied log claims against supplied plan. Does not authenticate records, verify task correctness or monitor live agents. Costs exclude unrecorded and unfinished work."
     )
+    if verifier is not None:
+        result["evidence_verification"] = {
+            "mode": "local_sha256_content_addressed",
+            "checks": verifier.checked, "valid": verifier.valid,
+            "limitation": "Verifies local byte integrity and handoff binding, not authenticity, semantics, completeness or concurrent adversarial filesystem changes."
+        }
+    return result
 
 
 def _no_duplicate_keys(pairs):
@@ -265,6 +337,7 @@ def _no_duplicate_keys(pairs):
 def main(argv=None):
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("bundle", help="JSON bundle file (plan and events), or - for stdin")
+    p.add_argument("--evidence-dir", type=Path, help="Require referenced sha256 blobs and bind cross-agent handoffs to accepted predecessor evidence")
     args = p.parse_args(argv)
     try:
         if args.bundle == "-":
@@ -272,7 +345,7 @@ def main(argv=None):
         else:
             with open(args.bundle, encoding="utf-8") as f:
                 bundle = json.load(f, object_pairs_hook=_no_duplicate_keys)
-        r = evaluate(bundle)
+        r = evaluate(bundle, args.evidence_dir)
     except (InputError, OSError, json.JSONDecodeError, UnicodeError) as exc:
         print("Input error: " + str(exc), file=sys.stderr)
         return 2

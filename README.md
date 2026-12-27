@@ -67,9 +67,15 @@ Result contains completion_fraction, required_completed, required_steps, complet
 
 Use `python taskcheck.py -` to read JSON from stdin. No network access, proprietary SDK or agent accounts are required.
 
+## Verify actual local artifacts (optional)
+
+By default TaskCheck checks event claims, preserving the original schema and behavior. For stronger evidence integrity, run `python taskcheck.py bundle.json --evidence-dir /path/to/blobs`. In this mode success references are content addresses in the form `sha256:<64 lowercase hex digits>`; store each actual artifact's bytes as a regular file named by its digest in the chosen directory. The evaluator rejects missing, invalid or changed blobs (individual files capped at 64 MiB), including symlinks, and verifies that a handoff refers to an accepted predecessor's verified evidence. A predecessor without verified evidence cannot hand off in this mode. The option additionally reports the number of local evidence checks and valid checks. A content-hash match is not an authenticated identity or semantic proof, and concurrent adversarial filesystem changes remain outside this offline tool's guarantees.
+
+The [real local workflow validation](validation/local-workflow-evidence.md) executes distinct writer and reviewer subprocesses, records their actual monotonic timestamps and one controlled failure/retry, and independently checks output content. Deliberate log omission, time-budget overrun, and actual file corruption must all block review. This is actual deterministic local execution, not autonomous language-model monitoring.
+
 ## Scope and limitations
 
-TaskCheck evaluates only supplied log and plan claims. It does not prove that an AI agent generated the log, that evidence references resolve, that a task result is correct, or that no unrecorded action occurred. It does not enforce permissions or perform live monitoring. Pair with verified log capture, evidence validation and human approval where appropriate.
+TaskCheck evaluates only supplied log and plan claims. It does not prove that an AI agent generated the log, that a task result is correct, or that no unrecorded action occurred. The default mode does not resolve evidence references; optional SHA-256 mode verifies the bytes of supplied local blobs only. It does not enforce permissions or perform live monitoring. Pair with verified log capture, evidence validation and human approval where appropriate.
 
 Costs count all provided terminal-event claims, including duplicate or rejected transitions; unfinished or unlogged work is not counted and completeness of actual spend cannot be guaranteed. Whole-run duration is a span of logged timestamps, not an external measurement. Time limit is per attempt, with a separate whole-run budget.
 
