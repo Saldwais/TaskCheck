@@ -1,6 +1,8 @@
 # TaskCheck
 
-![TaskCheck marketing illustration](docs/marketing/project-cover.jpg)
+[![TaskCheck project showcase and documented evidence](docs/marketing/project-evidence.jpg)](https://github.com/Saldwais/AgentBoss/blob/main/validation/case-studies/packaging-workflow/README.md)
+
+**[Explore the documented evidence](https://github.com/Saldwais/AgentBoss/blob/main/validation/case-studies/packaging-workflow/README.md)** · [View original project artwork](docs/marketing/project-cover.jpg)
 
 An offline, dependency-free evaluator for long-horizon AI-agent execution logs. TaskCheck checks whether recorded work follows an explicitly declared workflow, including dependencies, cross-agent handoffs, attempts, evidence, elapsed time and cost budgets.
 
