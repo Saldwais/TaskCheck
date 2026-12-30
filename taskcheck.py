@@ -140,7 +140,7 @@ class EvidenceVerifier:
         return None
 
 
-def evaluate(raw, evidence_dir=None):
+def evaluate(raw, evidence_dir=None, *, include_progress=False):
     """Evaluate a declared DAG and a same-run ordered event log; not a runtime monitor."""
     bundle = obj(raw, "bundle")
     run_id, steps, max_cost, max_elapsed = plan_check(bundle.get("plan"))
@@ -316,6 +316,10 @@ def evaluate(raw, evidence_dir=None):
         completed=successes, findings=findings,
         limitation="Evaluates supplied log claims against supplied plan. Does not authenticate records, verify task correctness or monitor live agents. Costs exclude unrecorded and unfinished work."
     )
+    if include_progress:
+        result["progress"] = progress_report(
+            steps, successes, starts, open_by_step, attempts, handoffs,
+            cost, max_cost, elapsed, max_elapsed, events, invalid_events)
     if verifier is not None:
         result["evidence_verification"] = {
             "mode": "local_sha256_content_addressed",
@@ -323,6 +327,70 @@ def evaluate(raw, evidence_dir=None):
             "limitation": "Verifies local byte integrity and handoff binding, not authenticity, semantics, completeness or concurrent adversarial filesystem changes."
         }
     return result
+
+
+def progress_report(steps, successes, starts, open_by_step, attempts, handoffs,
+                    cost, max_cost, elapsed, max_elapsed, events, invalid_events):
+    followers = {sid: [] for sid in steps}
+    for sid, s in steps.items():
+        for dep in s["depends"]:
+            followers[dep].append(sid)
+    entries = []
+    for sid, s in steps.items():
+        missing = [d for d in s["depends"] if d not in successes]
+        missing_handoffs = [
+            {"from_step": d, "from_agent": steps[d]["agent"], "to_agent": s["agent"]}
+            for d in s["depends"]
+            if d in successes and steps[d]["agent"] != s["agent"]
+            and (d, sid, s["agent"]) not in handoffs
+        ]
+        remaining = max(0, s["max_attempts"] - starts[sid])
+        if sid in successes:
+            state = "completed"
+        elif sid in open_by_step:
+            state = "open_attempt"
+        elif remaining == 0:
+            state = "attempts_exhausted"
+        elif missing:
+            state = "waiting_for_dependencies"
+        elif missing_handoffs:
+            state = "waiting_for_handoff"
+        else:
+            state = "ready"
+        descendants = set()
+        stack = list(followers[sid])
+        while stack:
+            child = stack.pop()
+            if child not in descendants:
+                descendants.add(child)
+                stack.extend(followers[child])
+        item = dict(step=sid, agent=s["agent"], required=s["required"], state=state,
+                    attempts_remaining=remaining)
+        if sid not in successes:
+            item.update(
+                missing_dependencies=missing,
+                missing_handoffs=missing_handoffs,
+                unfinished_descendants=sum(d not in successes for d in descendants))
+        if sid in open_by_step:
+            aid = open_by_step[sid]
+            item["open_attempt"] = dict(attempt=aid, agent=attempts[aid]["agent"],
+                                        start_ms=attempts[aid]["start"])
+        entries.append(item)
+    holds = []
+    if cost >= max_cost:
+        holds.append("recorded_cost_reached_limit" if cost == max_cost else "recorded_cost_exceeds_limit")
+    if elapsed >= max_elapsed and events:
+        holds.append("recorded_time_reached_limit" if elapsed == max_elapsed else "recorded_time_exceeds_limit")
+    return dict(
+        steps=entries,
+        ready_steps=[e["step"] for e in sorted(
+            (e for e in entries if e["state"] == "ready"),
+            key=lambda e: (not e["required"], -e["unfinished_descendants"], e["step"]))],
+        budget_holds=holds,
+        invalid_events=invalid_events,
+        remaining_recorded_cost_microusd=max(0, max_cost - cost),
+        limitation="Suggestions only; executes nothing. Reconcile open attempts before retrying to avoid duplicate actions. Invalid events require review. Budget and time holds are based on recorded data."
+    )
 
 
 def _no_duplicate_keys(pairs):
@@ -338,6 +406,7 @@ def main(argv=None):
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("bundle", help="JSON bundle file (plan and events), or - for stdin")
     p.add_argument("--evidence-dir", type=Path, help="Require referenced sha256 blobs and bind cross-agent handoffs to accepted predecessor evidence")
+    p.add_argument("--progress", action="store_true", help="Show ready, blocked, open, and exhausted steps without executing anything")
     args = p.parse_args(argv)
     try:
         if args.bundle == "-":
@@ -345,7 +414,7 @@ def main(argv=None):
         else:
             with open(args.bundle, encoding="utf-8") as f:
                 bundle = json.load(f, object_pairs_hook=_no_duplicate_keys)
-        r = evaluate(bundle, args.evidence_dir)
+        r = evaluate(bundle, args.evidence_dir, include_progress=args.progress)
     except (InputError, OSError, json.JSONDecodeError, UnicodeError) as exc:
         print("Input error: " + str(exc), file=sys.stderr)
         return 2

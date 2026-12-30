@@ -88,3 +88,15 @@ Do not use a zero exit code to grant authority or bypass review. No confidential
 ## License
 
 MIT. Independent project by Saleh Aldwais.
+
+## Inspect progress before resuming
+
+```sh
+python taskcheck.py examples/blocked.json --progress
+```
+
+Adds a per-step progress report: completed, open attempt, exhausted attempts, waiting for dependencies, waiting for a cross-agent handoff, or ready. Ready steps are ordered with required steps first, then those affecting more unfinished dependent steps. The report also lists recorded budget and time limits that were reached. Open attempts should be reconciled before retrying. This option does not execute or retry anything and leaves existing exit codes unchanged. Use it together with `--evidence-dir` when the log requires verified artifacts.
+
+## Latest verification
+
+On December 30, 2026, `python3 -m unittest discover -s tests -v`: **55/55 tests passed**. See [verification results](validation/2026-12-30-development.md). The report is advisory and does not execute or retry tasks.
